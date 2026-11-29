@@ -11,125 +11,158 @@ on:
 permissions:
   contents: read
 
+# Allow only one concurrent deployment, skipping runs queued between the run in-progress and latest queued.
+# However, do NOT cancel in-progress runs as we want to allow these production deployments to complete.
 concurrency:
-  group: nattypetester-release-${{ github.ref }}
+  group: "${{ github.workflow }}-${{ github.ref }}"
   cancel-in-progress: false
 
 jobs:
   build:
-    name: OpenWrt ${{ matrix.series }} / ${{ matrix.arch }}
-    runs-on: ubuntu-24.04
+    name: OpenWrt ${{ matrix.version }} / ${{ matrix.arch_packages }}
+    runs-on: ubuntu-latest
     timeout-minutes: 180
 
     strategy:
       fail-fast: false
-      #max-parallel: 3
+      max-parallel: 4
       matrix:
+        version:
+          - '24.10.8'
+          - '25.12-SNAPSHOT'
+        arch_packages:
+          - x86_64
+          - aarch64_cortex-a53
+          - aarch64_cortex-a72
+          - aarch64_generic
         include:
-          # OpenWrt 24.10 (IPK)
-          - series: '24.10'
-            version: '24.10.8'
-            target: 'x86/64'
-            arch: 'x86_64'
-            package_arch: 'x86_64'
-            extension: 'ipk'
-
-          - series: '24.10'
-            version: '24.10.8'
-            target: 'armsr/armv8'
-            arch: 'aarch64'
-            package_arch: 'aarch64_generic'
-            extension: 'ipk'
-
-          # OpenWrt 25.12 (APK)
-          - series: '25.12'
-            version: '25.12.6'
-            target: 'x86/64'
-            arch: 'x86_64'
-            package_arch: 'x86_64'
-            extension: 'apk'
-
-          - series: '25.12'
-            version: '25.12.6'
-            target: 'armsr/armv8'
-            arch: 'aarch64'
-            package_arch: 'aarch64_generic'
-            extension: 'apk'
+          - arch_packages: x86_64
+            target: ['x86', '64']
+          - arch_packages: aarch64_cortex-a53
+            target: ['mvebu', 'cortexa53']
+          - arch_packages: aarch64_cortex-a72
+            target: ['mvebu', 'cortexa72']
+          - arch_packages: aarch64_generic
+            target: ['armsr', 'armv8']
 
     steps:
+      - name: Set global Env
+        shell: bash
+        run: |
+          echo "OP_VERSION=${{ matrix.version }}" | tee -a $GITHUB_ENV
+          echo "ARCH=${{ matrix.arch_packages }}" | tee -a $GITHUB_ENV
+          echo "BOARD=${{ matrix.target[0] }}" | tee -a $GITHUB_ENV
+          echo "SUBTARGET=${{ matrix.target[1] }}" | tee -a $GITHUB_ENV
+
+      - name: Determine branch name
+        shell: bash
+        run: |
+          FMTED_VERSION=$([ -z "$OP_VERSION" ] || grep -qiE "^(main|master|snapshots?)$" <<< "$OP_VERSION" || echo "$OP_VERSION")
+          echo "Building for $FMTED_VERSION"
+          echo "FMTED_VERSION=$FMTED_VERSION" >> $GITHUB_ENV
+          BRANCH=$([ -z "$FMTED_VERSION" ] && echo SNAPSHOT || grep -oE '^[0-9]+\.[0-9]+' <<< "$FMTED_VERSION")
+          echo "Building for $BRANCH"
+          echo "BRANCH=$BRANCH" >> $GITHUB_ENV
+
+      - name: Check ${{ env.BRANCH }} if deployed
+        run: |
+          rcode=$(curl -sL -w '%{http_code}' -o /dev/null https://github.com/$GITHUB_REPOSITORY/tree/$BRANCH)
+          if [ "$rcode" != "404" ]; then
+            echo Branch $BRANCH is deployed. will be used.
+            BUILDBRANCH="$BRANCH"
+          else
+            echo Branch $BRANCH is not deployed, branch $GITHUB_REF_NAME will be used.
+            BUILDBRANCH="$GITHUB_REF_NAME"
+          fi
+          echo "BUILDBRANCH=$BUILDBRANCH" >> $GITHUB_ENV
+
       - name: Checkout source
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.ref }}
-          fetch-depth: 0
+          ref: ${{ env.BUILDBRANCH }}
+          lfs: false
+          submodules: false
 
-      - name: Prepare artifact directories
-        run: mkdir -p artifacts dist
+      - name: Prepare Cache directory
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          mkdir -p "${{ github.workspace }}/ARTIFACTS/bin"
+          mkdir -p "${{ github.workspace }}/ARTIFACTS/logs"
+          mkdir -p "${{ github.workspace }}/FEEDS/${{ env.BRANCH }}"
+          mkdir -p "${{ github.workspace }}/DL"
+          mkdir -p "${{ github.workspace }}/dist"
 
       # OpenWrt 24.10 uses opkg and produces IPK packages.
       - name: Build with OpenWrt 24.10 SDK
-        id: build_24
-        if: matrix.series == '24.10'
+        id: build_ipk
+        if: env.BRANCH == '24.10'
         uses: fantastic-packages/gh-action-sdk@24.10
         env:
-          TARGET: ${{ matrix.target }}
-          VERSION: ${{ matrix.version }}
+          TARGET: ${{ env.BOARD  }}/${{ env.SUBTARGET }}
+          VERSION: ${{ env.FMTED_VERSION }}
+
+          ARTIFACTS_DIR: ${{ github.workspace }}/ARTIFACTS
+          FEEDS_DIR: ${{ github.workspace }}/FEEDS/${{ env.BRANCH }}
+          DL_DIR: ${{ github.workspace }}/DL
 
           FEED_DIR: ${{ github.workspace }}
           FEEDNAME: nattypetester
-          PACKAGES: nattypetester-console
 
-          ARTIFACTS_DIR: ${{ github.workspace }}/artifacts
+          PACKAGES: nattypetester-console
           #V: s
 
       - name: Upload 24 Error Logs
-        if: ${{ failure() && steps.build_24.conclusion == 'failure' }}
+        if: ${{ failure() && steps.build_ipk.conclusion == 'failure' }}
         uses: actions/upload-artifact@v7
         with:
-          name: Error-logs-${{ matrix.version }}-${{ matrix.package_arch }}-${{ matrix.arch }}-${{ hashFiles('**/Makefile') }}
-          path: ${{ github.workspace }}/artifacts/logs
+          name: Error-logs-${{ env.OP_VERSION }}-${{ env.ARCH }}-${{ env.BOARD }}-${{ env.SUBTARGET }}-${{ hashFiles('**/Makefile') }}
+          path: ${{ github.workspace }}/ARTIFACTS/logs
 
       # OpenWrt 25.12 uses apk and produces APK packages.
       - name: Build with OpenWrt 25.12 SDK
-        id: build_25
-        if: matrix.series == '25.12'
+        id: build_apk
+        if: env.BRANCH != '24.10'
         uses: fantastic-packages/gh-action-sdk@master
         env:
-          TARGET: ${{ matrix.target }}
-          VERSION: ${{ matrix.version }}
+          TARGET: ${{ env.BOARD  }}/${{ env.SUBTARGET }}
+          VERSION: ${{ env.FMTED_VERSION }}
+
+          ARTIFACTS_DIR: ${{ github.workspace }}/ARTIFACTS
+          FEEDS_DIR: ${{ github.workspace }}/FEEDS/${{ env.BRANCH }}
+          DL_DIR: ${{ github.workspace }}/DL
 
           FEED_DIR: ${{ github.workspace }}
           FEEDNAME: nattypetester
-          PACKAGES: nattypetester-console
 
-          ARTIFACTS_DIR: ${{ github.workspace }}/artifacts
+          PACKAGES: nattypetester-console
           #V: s
 
       - name: Upload 25 Error Logs
-        if: ${{ failure() && steps.build_25.conclusion == 'failure' }}
+        if: ${{ failure() && steps.build_apk.conclusion == 'failure' }}
         uses: actions/upload-artifact@v7
         with:
-          name: Error-logs-${{ matrix.version }}-${{ matrix.package_arch }}-${{ matrix.arch }}-${{ hashFiles('**/Makefile') }}
-          path: ${{ github.workspace }}/artifacts/logs
+          name: Error-logs-${{ env.OP_VERSION }}-${{ env.ARCH }}-${{ env.BOARD }}-${{ env.SUBTARGET }}-${{ hashFiles('**/Makefile') }}
+          path: ${{ github.workspace }}/ARTIFACTS/logs
 
       - name: Collect package
         shell: bash
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ env.BUILDBRANCH }}
         run: |
           set -euo pipefail
 
-          pkg_dir="artifacts/bin/packages/${{ matrix.package_arch }}"
+          pkg_dir="ARTIFACTS/bin/packages/${{ env.ARCH }}"
 
           if [[ ! -d "$pkg_dir" ]]; then
             echo "::error::Package architecture directory not found: $pkg_dir"
-            find artifacts/bin/packages -maxdepth 2 -type d || true
+            find ARTIFACTS/bin/packages -maxdepth 2 -type d || true
             exit 1
           fi
 
           mapfile -d '' packages < <(
             find "$pkg_dir" -type f \
-              -name "nattypetester-console*.${{ matrix.extension }}" \
+              \( -name "nattypetester-console*.ipk" -o -name "nattypetester-console*.apk" \) \
               -print0
           )
 
@@ -142,16 +175,17 @@ jobs:
           tag_slug="${RELEASE_TAG//\//-}"
           mkdir -p dist
 
-          output="dist/nattypetester-console-${tag_slug}-${{ matrix.series }}-${{ matrix.package_arch }}.${{ matrix.extension }}"
+          filename="$(basename "${packages[0]}")"
+          output="dist/nattypetester-console-${tag_slug}-${{ env.BRANCH }}-${{ env.ARCH }}"
 
-          cp -v "${packages[0]}" "$output"
+          cp -v "${packages[0]}" "${output}.${filename#*.}"
 
           ls -lh dist/
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: nattypetester-${{ matrix.series }}-${{ matrix.arch }}
+          name: nattypetester-${{ env.BRANCH }}-${{ env.ARCH }}
           path: dist/*
           if-no-files-found: error
           retention-days: 7
@@ -159,7 +193,7 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
 
     permissions:
       contents: write
@@ -190,8 +224,8 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name }}
-          name: NatTypeTester ${{ github.ref_name }}
+          tag_name: ${{ github.ref }}
+          name: NatTypeTester ${{ github.ref }}
           files: release-assets/*
           generate_release_notes: true
           fail_on_unmatched_files: true
