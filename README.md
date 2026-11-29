@@ -1,184 +1,164 @@
 # NatTypeTester Console for OpenWrt
 
-This feed packages the upstream [`NatTypeTester.Console`](https://github.com/HMBSbige/NatTypeTester) application as a self-contained .NET Native AOT executable and installs it as:
+This feed packages the upstream [NatTypeTester](https://github.com/HMBSbige/NatTypeTester) console application as a self-contained .NET Native AOT executable.
+
+The package installs the executable as:
 
 ```text
 /usr/bin/nattypetester
 ```
 
-The package is built from the upstream `10.0.10` source tag by default. It does not install the .NET runtime on the router.
+The default upstream source is tag `10.0.10`. The router does not need the .NET runtime.
 
-## Supported OpenWrt targets
+## Supported architectures
 
-The release workflow builds the following target/subtarget combinations for both OpenWrt 24.10 and 25.12:
+| OpenWrt architecture | .NET RID | Native build toolchain |
+|---|---|---|
+| `x86_64` | `linux-musl-x64` | OpenWrt x86_64 GCC |
+| `aarch64` | `linux-musl-arm64` | OpenWrt AArch64 GCC |
 
-| Architecture | OpenWrt target | .NET RID | Container platform | Package format |
-|---|---|---|---|---|
-| x86_64 | `x86/64` | `linux-musl-x64` | `linux/amd64` | `.ipk` on 24.10; `.apk` on 25.12 |
-| aarch64 | `armsr/armv8` | `linux-musl-arm64` | `linux/arm64` | `.ipk` on 24.10; `.apk` on 25.12 |
-| ARMv7 | `armsr/armv7` | `linux-musl-arm` | `linux/arm/v7` | `.ipk` on 24.10; `.apk` on 25.12 |
+Only x86_64 and AArch64 are supported. ARMv7, ARMv5 and ARMv6 are not supported.
 
-ARM support is limited to the listed `armsr` targets. In particular, the ARMv7 build targets the `armsr/armv7` profile; it should not be treated as a generic binary for every 32-bit ARM device. ARMv5 and ARMv6 are not supported.
+The .NET SDK container always runs as `linux/amd64`. This is intentional: .NET SDK and NativeAOT compiler execute in the build container, while the OpenWrt SDK toolchain performs the target compilation and final link. Therefore, an x86_64 build host can cross-build both supported target architectures without running an ARM .NET SDK under QEMU.
 
-The package Makefile also restricts package selection to the architectures it supports. The SDK's `ARCH_PACKAGES` value determines the actual package output directory; do not infer that directory from the .NET RID.
+## Build requirements
 
-## How the build works
+Build from an OpenWrt SDK matching the intended release and target/subtarget. The SDK must provide:
 
-The package Makefile runs `dotnet publish` inside an architecture-specific Alpine .NET SDK container. The container installs the Native AOT toolchain before publishing:
+- The target GCC toolchain and sysroot.
+- The target staging libraries, including OpenSSL and zlib.
+- The host staging directory used by OpenWrt compiler wrappers.
+- Docker or Podman to run the .NET SDK container.
 
-```sh
-apk add --no-cache clang build-base zlib-dev patchelf su-exec
-```
-
-The publish uses Native AOT and invariant globalization. The resulting executable is self-contained and does not require a .NET runtime or ICU data on the router.
-
-The NuGet global-packages cache is stored under:
+The default container image is:
 
 ```text
-$(DL_DIR)/nattypetester-nuget
+mcr.microsoft.com/dotnet/sdk:10.0.404
 ```
 
-The container engine defaults to Docker. To use Podman for a local SDK build, pass `CONTAINER_ENGINE=podman` to `make`.
+The container installs `binutils` and `util-linux` at build time. The latter provides `setpriv`, which runs `dotnet publish` with the invoking host user's UID/GID so files written to mounted build and NuGet-cache directories are not owned by root.
 
-### libc and ABI note
+## Build locally
 
-The build currently uses Alpine-based SDK images. The build step adjusts the executable's musl `DT_NEEDED` entry to the libc SONAME used by OpenWrt. This is a SONAME adjustment only; `patchelf` does not convert one musl ABI into another or guarantee that every symbol used by the executable exists on the target system.
-
-Alpine 3.24 uses musl 1.2.6, while the OpenWrt 24.10 and 25.12 SDKs targeted by this workflow use musl 1.2.5. Treat the generated packages as requiring validation on the corresponding OpenWrt release and target. If strict ABI matching is required, the native link step should use the target SDK's musl sysroot rather than relying only on the Alpine container's libc.
-
-Do not use a package built for one OpenWrt release or target on another release/target unless its ABI and dependencies have been verified.
-
-## Build locally with an OpenWrt SDK
-
-Use the SDK matching the OpenWrt release and target/subtarget you want to build for. The SDK must be configured for a musl-based target supported by the package.
-
-Assuming this repository is the feed root and the package directory is `nattypetester-console/`, add the feed to the SDK:
+Assuming this repository is added to the OpenWrt SDK as a feed named `nattypetester`:
 
 ```sh
-# Run from the OpenWrt SDK directory.
-
-echo "src-git nattypetester https://github.com/muink/openwrt-nattypetester.git;master" >> feeds.conf
-# Or
-echo "src-link nattypetester /path/to/nattypetester-feed" >> feeds.conf
+# In the OpenWrt SDK directory
+echo "src-link nattypetester /path/to/openwrt-nattypetester" >> feeds.conf
 
 ./scripts/feeds update nattypetester
 ./scripts/feeds install -p nattypetester nattypetester-console
 make defconfig
+
+make package/feeds/nattypetester/nattypetester-console/compile V=s
 ```
 
-Build the package:
+Use the SDK configured for the target you want to build. The package derives the .NET RID and expected ELF machine from OpenWrt's `ARCH`; changing the architecture variable manually in an already-configured SDK is not a substitute for using the matching SDK.
 
-```sh
-make package/feeds/nattypetester/nattypetester-console/download BUILD_LOG=1
-make package/feeds/nattypetester/nattypetester-console/compile BUILD_LOG=1 -j$(nproc)
-```
-
-To use Podman instead of Docker:
+Docker is used by default. To use Podman:
 
 ```sh
 make package/feeds/nattypetester/nattypetester-console/compile \
-    CONTAINER_ENGINE=podman BUILD_LOG=1 -j$(nproc)
+    DOTNET_CONTAINER_ENGINE=podman V=s
 ```
 
-The Makefile selects the .NET RID, container platform and SDK image from the OpenWrt SDK target architecture. Build each target using its own matching SDK; changing only `ARCH` in an existing SDK is not sufficient.
+The .NET SDK image can be overridden with `DOTNET_IMAGE`, and the container platform with `DOTNET_CONTAINER_PLATFORM`. The NuGet global-packages cache defaults to `$(DL_DIR)/dotnet-nuget` and can be changed with `DOTNET_NUGET_CACHE_DIR`.
 
-### Running ARM containers on an x86_64 Linux host
+## Build implementation
 
-ARM64 and ARMv7 builds run an ARM container. On an x86_64 Linux host, this requires working QEMU user-mode emulation registered with the host kernel through `binfmt_misc`.
+The NativeAOT build logic is separated from the package definition:
 
-The registration must be performed where the host kernel is accessible. A rootless Podman container, a restricted nested container, or a GitHub Actions job container may not have permission to mount `binfmt_misc`. If registration fails with `operation not permitted`, configure it on the outer host, use a runner that already provides the required emulation, or build on a native ARM runner.
-
-For a full Linux host or VM where you have the required privileges, the `tonistiigi/binfmt` image can register the handlers:
-
-```sh
-sudo modprobe binfmt_misc
-sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc 2>/dev/null || true
-sudo podman run --privileged --rm \
-    docker.io/tonistiigi/binfmt --install arm,arm64
+```text
+nattypetester-console/
+├── Makefile
+├── dotnet-nativeaot.mk
+├── check-toolchain.sh
+└── cross-linker.sh
 ```
 
-This command is not expected to work from every containerized or restricted environment. Verify that the required handlers are registered before attempting an emulated ARM build.
+- **`Makefile`** defines the upstream source/version, supported target RID, package metadata, runtime dependencies and installation path.
+- **`dotnet-nativeaot.mk`** provides the reusable OpenWrt `Build/Compile` implementation. It launches the SDK container, passes the OpenWrt build environment into it, publishes the NativeAOT executable, verifies the ELF architecture and strips the output.
+- **`check-toolchain.sh`** validates the container's access to the OpenWrt host loader, target compiler/binutils, target sysroot runtime files and staged OpenSSL/zlib libraries. It also performs a small compile-and-link test against those target libraries before the longer NativeAOT build starts.
+- **`cross-linker.sh`** adapts the NativeAOT linker invocation to OpenWrt GCC. It removes Clang-style `--target=...` arguments and forwards the remaining arguments unchanged to `TARGET_CC`.
 
-## GitHub Actions builds and releases
+The container mounts the relevant OpenWrt paths as follows:
 
-The repository's release workflow builds six combinations:
+| Container path | Host source | Purpose |
+|---|---|---|
+| `/src` | `$(PKG_BUILD_DIR)` | Upstream source and publish output |
+| `/build` | Package directory (read-only) | Build scripts |
+| `/toolchain` | `$(TOOLCHAIN_DIR)` (read-only) | Target compiler and sysroot |
+| `/staging` | `$(STAGING_DIR)` (read-only) | Target libraries and headers |
+| `/host` | `$(STAGING_DIR_HOST)` (read-only) | OpenWrt host-side runtime dependencies |
+| `/nuget` | NuGet cache directory | Persistent NuGet packages |
 
-- OpenWrt 24.10: `x86/64`, `armsr/armv8` and `armsr/armv7` (IPK).
-- OpenWrt 25.12: `x86/64`, `armsr/armv8` and `armsr/armv7` (APK).
+Important environment details:
 
-It uses [`fantastic-packages/gh-action-sdk`](https://github.com/fantastic-packages/gh-action-sdk):
+- `STAGING_DIR=/staging` is exported for OpenWrt compiler wrappers.
+- `TARGET_CC` is the target GCC driver under `/toolchain/bin`.
+- `TARGET_AR` uses OpenWrt's `gcc-ar` wrapper, preserving GCC LTO plugin integration.
+- `TARGET_SYSROOT=/toolchain` and `SysRoot=/toolchain` direct native compilation to the SDK sysroot.
+- `LIBRARY_PATH=/staging/usr/lib:/staging/lib` makes staged target libraries available to the linker.
+- The host staging mount is required because OpenWrt compiler wrappers may depend on host-side shared libraries.
 
-- `fantastic-packages/gh-action-sdk@24.10` for OpenWrt 24.10.
-- `fantastic-packages/gh-action-sdk@master` for OpenWrt 25.12.
+The build enables `PublishAot`, `InvariantGlobalization` and `UseSystemZlib`. It produces a self-contained musl executable without requiring the .NET runtime or ICU data on the router. Invariant globalization means locale-sensitive .NET behavior is limited; it is appropriate for this command-line utility.
 
-The action receives its SDK selection and feed configuration through environment variables, including `TARGET`, `VERSION`, `FEED_DIR`, `FEEDNAME`, `PACKAGES` and `ARTIFACTS_DIR`. The workflow sets `PACKAGES=nattypetester-console` so that only this package is built.
+## Source version
 
-Both referenced `gh-action-sdk` branches currently include `docker/setup-qemu-action@v4`; no additional QEMU setup step is needed when using those actions. For local builds outside GitHub Actions, follow the QEMU/binfmt instructions above when building ARM containers on x86_64.
+By default, the package downloads the upstream `10.0.10` tag archive and verifies it using `PKG_HASH`.
 
-The workflow is triggered by:
+To build a specific upstream commit, set `PKG_UPSTREAM_GITHASH` in the package Makefile to the full commit hash. The source method switches to Git, and `PKG_MIRROR_HASH` must be populated with the hash reported by OpenWrt before distributing the package.
 
-- Pushing a Git tag.
-- Manually dispatching the workflow with an existing tag.
+The package version uses a shortened commit suffix when building from a commit. `MinVerVersionOverride` passes the upstream version and full commit hash to the application version metadata.
 
-After all six matrix builds succeed, the release job collects the generated packages, creates `SHA256SUMS`, and publishes the `.ipk` and `.apk` files as GitHub Release assets. The OpenWrt SDK version used by each matrix entry is configured in the workflow; update those entries when moving to another point release.
+## Runtime dependencies
 
-## Source selection and package version
+The package declares:
 
-By default, `PKG_UPSTREAM_GITHASH` is empty. The package downloads the upstream `10.0.10` tag archive from GitHub codeload and verifies it with `PKG_HASH`.
+- `ca-bundle` — CA certificates for TLS certificate validation.
+- `libopenssl` — OpenSSL-backed TLS/DTLS functionality.
+- `zlib` — compression support.
 
-To build a specific upstream commit instead, set `PKG_UPSTREAM_GITHASH` to its full commit hash. The Makefile then switches to the Git source download method. After the first download, set `PKG_MIRROR_HASH` to the SHA-256 reported by OpenWrt before publishing the package.
-
-The OpenWrt package version uses `~<short-commit>` when building from a commit. `MinVerVersionOverride` uses a SemVer build-metadata suffix (`+<full-commit>`) for the application's informational version.
-
-## Runtime dependencies and globalization
-
-The package Makefile declares these runtime dependencies:
-
-- `ca-bundle` for certificate authorities used during TLS certificate validation.
-- `libopenssl` for OpenSSL-backed TLS/DTLS functionality.
-- `zlib` for the native executable's compression support.
-
-The publish command enables `InvariantGlobalization`, so ICU and its language-data packages are not required. Invariant globalization limits culture-sensitive behavior such as locale-specific formatting, collation and casing. This is suitable for the command-line NAT testing use case, but it is not equivalent to full locale-aware .NET behavior.
-
-The final ELF dependencies must still be checked against the actual target SDK and device. Do not add or remove package dependencies solely based on this list; use the generated ELF and runtime tests as the source of truth.
+These dependencies should remain consistent with the actual ELF dependencies and application behavior. The build prints the executable's dynamic dependencies after publishing; inspect them when changing the upstream version or build properties.
 
 ## Install and test
 
-Copy the package matching the device's OpenWrt release and package architecture to the router.
+Install the generated package that matches the router's OpenWrt release and architecture.
 
-For OpenWrt 24.10 (opkg):
+For OpenWrt releases using opkg:
 
 ```sh
 opkg install ./nattypetester-console_*.ipk
 ```
 
-For OpenWrt 25.12 (APK), install a signed package using `apk add`. For an intentionally unsigned local build, allow an untrusted package explicitly:
+For OpenWrt releases using APK:
 
 ```sh
 apk add --allow-untrusted ./nattypetester-console-*.apk
 ```
 
-Then check the CLI:
+Then verify the executable:
 
 ```sh
 nattypetester --help
 ```
 
-Run an actual STUN test against a server that supports the requested test method:
+Run a STUN test against a server that supports the requested test method:
 
 ```sh
 nattypetester rfc5780
 ```
 
-## Inspect the generated executable
+## Inspect the output
 
-Before publishing a package, inspect the executable produced by the build:
+The build checks that the published file exists and that its ELF machine matches the selected OpenWrt architecture. It also prints the dynamic dependencies and strips the executable with the target toolchain.
+
+For additional manual inspection:
 
 ```sh
 file NatTypeTester.Console
 readelf -h NatTypeTester.Console
 readelf -d NatTypeTester.Console | grep NEEDED
-scanelf -n NatTypeTester.Console
 ```
 
-Check that the ELF architecture matches the OpenWrt target and that every required shared library is provided by the target firmware or declared package dependencies. Test the installed package on a device or VM running the exact OpenWrt release and target/subtarget. A successful cross-build alone does not prove runtime compatibility.
+A successful cross-build does not by itself prove runtime compatibility. Test the installed package on the corresponding OpenWrt release and target, and verify that all required shared libraries are present.
