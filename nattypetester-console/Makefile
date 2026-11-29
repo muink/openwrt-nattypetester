@@ -35,7 +35,7 @@ PKG_MINVER_VERSION:=$(PKG_UPSTREAM_VERSION)$(if $(PKG_UPSTREAM_GITHASH),+$(PKG_U
 
 # NativeAOT build configuration.
 DOTNET_CONTAINER_PLATFORM:=linux/amd64
-DOTNET_IMAGE?=mcr.microsoft.com/dotnet/sdk:10.0.404
+DOTNET_IMAGE?=mcr.microsoft.com/dotnet/sdk:10.0
 DOTNET_RID:=$(if $(filter x86_64,$(ARCH)),linux-musl-x64,$(if $(filter aarch64,$(ARCH)),linux-musl-arm64,))
 DOTNET_PROJECT:=src/NatTypeTester.Console/NatTypeTester.Console.csproj
 DOTNET_OUTPUT_NAME:=NatTypeTester.Console
