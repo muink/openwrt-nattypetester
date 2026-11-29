@@ -83,6 +83,8 @@ nattypetester-console/
 - **`check-toolchain.sh`** validates the container's access to the OpenWrt host loader, target compiler/binutils, target sysroot runtime files and staged OpenSSL/zlib libraries. It also performs a small compile-and-link test against those target libraries before the longer NativeAOT build starts.
 - **`cross-linker.sh`** adapts the NativeAOT linker invocation to OpenWrt GCC. It removes Clang-style `--target=...` arguments and forwards the remaining arguments unchanged to `TARGET_CC`.
 
+For a step-by-step explanation of the build pipeline—including each stage's inputs, processing and output artifacts—see [NativeAOT cross-build flow](docs/nativeaot-build-flow.md).
+
 The container mounts the relevant OpenWrt paths as follows:
 
 | Container path | Host source | Purpose |
