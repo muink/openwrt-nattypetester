@@ -44,6 +44,8 @@ Assuming this repository is added to the OpenWrt SDK as a feed named `nattypetes
 
 ```sh
 # In the OpenWrt SDK directory
+echo "src-git nattypetester https://github.com/muink/openwrt-nattypetester.git;master" >> feeds.conf
+# OR
 echo "src-link nattypetester /path/to/openwrt-nattypetester" >> feeds.conf
 
 ./scripts/feeds update nattypetester
