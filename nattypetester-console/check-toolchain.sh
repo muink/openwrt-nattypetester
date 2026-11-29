@@ -6,8 +6,10 @@ set -euo pipefail
 
 TOOLCHAIN_DIR=/toolchain
 STAGING_DIR=/staging
+STAGING_DIR_HOST=/host
+
 TARGET_CC="${TOOLCHAIN_DIR}/bin/${TARGET_CROSS}gcc"
-TARGET_AR="${TOOLCHAIN_DIR}/bin/${TARGET_CROSS}ar"
+TARGET_AR="${TOOLCHAIN_DIR}/bin/${TARGET_CROSS}gcc-ar"
 TARGET_STRIP="${TOOLCHAIN_DIR}/bin/${TARGET_CROSS}strip"
 
 export STAGING_DIR
@@ -16,12 +18,12 @@ export LIBRARY_PATH="${STAGING_DIR}/usr/lib:${STAGING_DIR}/lib"
 
 echo "=== OpenWrt host runtime ==="
 
-test -e /host/lib/ld-linux-x86-64.so.2 || {
-	echo "Error: OpenWrt host dynamic loader not found: /host/lib/ld-linux-x86-64.so.2" >&2
+test -e /${STAGING_DIR_HOST}/lib/ld-linux-x86-64.so.2 || {
+	echo "Error: OpenWrt host dynamic loader not found: /${STAGING_DIR_HOST}/lib/ld-linux-x86-64.so.2" >&2
 	exit 1
 }
 
-echo "OK: /host/lib/ld-linux-x86-64.so.2"
+echo "OK: /${STAGING_DIR_HOST}/lib/ld-linux-x86-64.so.2"
 
 echo
 echo "=== Target tools ==="

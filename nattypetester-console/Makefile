@@ -34,7 +34,6 @@ PKG_LICENSE_FILES:=LICENSE
 PKG_MINVER_VERSION:=$(PKG_UPSTREAM_VERSION)$(if $(PKG_UPSTREAM_GITHASH),+$(PKG_UPSTREAM_GITHASH))
 
 # NativeAOT build configuration.
-DOTNET_CONTAINER_ENGINE?=docker
 DOTNET_CONTAINER_PLATFORM:=linux/amd64
 DOTNET_IMAGE?=mcr.microsoft.com/dotnet/sdk:10.0.404
 DOTNET_RID:=$(if $(filter x86_64,$(ARCH)),linux-musl-x64,$(if $(filter aarch64,$(ARCH)),linux-musl-arm64,))
@@ -42,7 +41,6 @@ DOTNET_PROJECT:=src/NatTypeTester.Console/NatTypeTester.Console.csproj
 DOTNET_OUTPUT_NAME:=NatTypeTester.Console
 DOTNET_MINVER_VERSION:=$(PKG_MINVER_VERSION)
 DOTNET_EXPECTED_ELF_MACHINE:=$(if $(filter x86_64,$(ARCH)),Advanced Micro Devices X86-64,$(if $(filter aarch64,$(ARCH)),AArch64,))
-DOTNET_NUGET_CACHE_DIR:=$(DL_DIR)/nattypetester-nuget
 
 include $(INCLUDE_DIR)/package.mk
 include $(CURDIR)/dotnet-nativeaot.mk

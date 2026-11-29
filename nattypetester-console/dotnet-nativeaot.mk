@@ -74,7 +74,7 @@ define Build/Compile
 			bash /build/check-toolchain.sh; \
 			echo "=== NativeAOT publish ==="; \
 			TARGET_CC="/toolchain/bin/$${TARGET_CROSS}gcc"; \
-			TARGET_AR="/toolchain/bin/$${TARGET_CROSS}ar"; \
+			TARGET_AR="/toolchain/bin/$${TARGET_CROSS}gcc-ar"; \
 			TARGET_SYSROOT=/toolchain; \
 			LIBRARY_PATH=/staging/usr/lib:/staging/lib; \
 			export TARGET_CC TARGET_AR TARGET_SYSROOT LIBRARY_PATH; \
