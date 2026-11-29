@@ -1,9 +1,4 @@
-#!/bin/bash
-
-echo "=== cross-linker debug ===" >&2
-echo "BASH_VERSION=${BASH_VERSION:-unset}" >&2
-echo "argv0=$0" >&2
-echo "shell=$-" >&2
+#!/usr/bin/env bash
 
 set -euo pipefail
 
@@ -12,24 +7,14 @@ set -euo pipefail
 args=()
 
 for arg in "$@"; do
-    case "${arg}" in
-        --target=*)
-            echo "[cross-linker] Skip Clang target option: ${arg}" >&2
-            ;;
-        *)
-            args+=("${arg}")
-            ;;
-    esac
+	case "$arg" in
+		--target=*)
+			# GCC uses the target selected by TARGET_CC, not Clang's --target.
+			;;
+		*)
+			args+=("$arg")
+			;;
+	esac
 done
 
-echo "[cross-linker] Compiler: ${TARGET_CC}" >&2
-echo "[cross-linker] Arguments:" >&2
-
-printf '  %q\n' "${args[@]}" >&2
-
-echo "[cross-linker] GCC version:" >&2
-"${TARGET_CC}" --version >&2
-
-echo "[cross-linker] Executing linker..." >&2
-
-exec "${TARGET_CC}" -v "${args[@]}"
+exec "$TARGET_CC" "${args[@]}"
