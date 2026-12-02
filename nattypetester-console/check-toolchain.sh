@@ -16,6 +16,7 @@ export STAGING_DIR
 export TARGET_CC
 export LIBRARY_PATH="${STAGING_DIR}/usr/lib:${STAGING_DIR}/lib"
 
+# 假設 host loader 是 x86_64 ?
 echo "=== OpenWrt host runtime ==="
 
 test -e /${STAGING_DIR_HOST}/lib/ld-linux-x86-64.so.2 || {
