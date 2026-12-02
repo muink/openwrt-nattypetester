@@ -5,6 +5,14 @@ DOTNET_CONTAINER_ENGINE?=docker
 DOTNET_CONTAINER_PLATFORM?=linux/amd64
 DOTNET_IMAGE?=mcr.microsoft.com/dotnet/sdk:10.0.404
 
+DOTNET_HOST_INTERPRETER:=$(shell \
+	readelf -l "$$(command -v sh)" 2>/dev/null \
+	| sed -n 's/.*Requesting program interpreter: \(.*\)]/\1/p' \
+)
+
+DOTNET_HOST_INTERPRETER_MOUNT:=$(if $(DOTNET_HOST_INTERPRETER),\
+	"$(DOTNET_HOST_INTERPRETER):$(DOTNET_HOST_INTERPRETER):ro")
+
 DOTNET_NUGET_CACHE_DIR?=$(DL_DIR)/dotnet-nuget
 DOTNET_OUTPUT_DIR?=$(PKG_BUILD_DIR)/publish
 
@@ -56,6 +64,7 @@ define Build/Compile
 		-v "$(TOOLCHAIN_DIR):/toolchain:ro" \
 		-v "$(STAGING_DIR):/staging:ro" \
 		-v "$(STAGING_DIR_HOST):/host:ro" \
+		-v $(DOTNET_HOST_INTERPRETER_MOUNT) \
 		-v "$(DOTNET_NUGET_CACHE_DIR):/nuget" \
 		-w /src \
 		$(DOTNET_IMAGE) \

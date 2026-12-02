@@ -19,7 +19,7 @@ The default upstream source is tag `10.0.10`. The router does not need the .NET 
 
 Only x86_64 and AArch64 are supported. ARMv7, ARMv5 and ARMv6 are not supported.
 
-The .NET SDK container always runs as `linux/amd64`. This is intentional: .NET SDK and NativeAOT compiler execute in the build container, while the OpenWrt SDK toolchain performs the target compilation and final link. Therefore, an x86_64 build host can cross-build both supported target architectures without running an ARM .NET SDK under QEMU.
+The .NET SDK container runs as `linux/amd64` or `linux/arm64`. This is intentional: .NET SDK and NativeAOT compiler execute in the build container, while the OpenWrt SDK toolchain performs the target compilation and final link. Therefore, an x86_64 build host can cross-build both supported target architectures without running an ARM .NET SDK under QEMU.
 
 ## Build requirements
 

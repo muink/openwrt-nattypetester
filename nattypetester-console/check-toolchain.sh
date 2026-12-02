@@ -18,12 +18,35 @@ export LIBRARY_PATH="${STAGING_DIR}/usr/lib:${STAGING_DIR}/lib"
 
 echo "=== OpenWrt host runtime ==="
 
-test -e /${STAGING_DIR_HOST}/lib/ld-linux-x86-64.so.2 || {
-	echo "Error: OpenWrt host dynamic loader not found: /${STAGING_DIR_HOST}/lib/ld-linux-x86-64.so.2" >&2
+HOST_TOOL=""
+
+while IFS= read -r -d '' tool; do
+	if readelf -h "$tool" >/dev/null 2>&1; then
+		HOST_TOOL="$tool"
+		break
+	fi
+done < <(find "$STAGING_DIR_HOST/bin" \
+	-maxdepth 1 -type f -executable -print0)
+
+test -n "$HOST_TOOL" || {
+	echo "Error: no ELF executable found in ${STAGING_DIR_HOST}/bin" >&2
 	exit 1
 }
 
-echo "OK: /${STAGING_DIR_HOST}/lib/ld-linux-x86-64.so.2"
+HOST_INTERPRETER="$(
+	readelf -l "$HOST_TOOL" \
+	| sed -n 's/.*Requesting program interpreter: \(.*\)]/\1/p'
+)"
+
+if [ -n "$HOST_INTERPRETER" ]; then
+	test -x "$HOST_INTERPRETER" || {
+		echo "Error: host interpreter unavailable: $HOST_INTERPRETER" >&2
+		exit 1
+	}
+fi
+
+echo "Host tool: $HOST_TOOL"
+echo "Host interpreter: ${HOST_INTERPRETER:-static executable}"
 
 echo
 echo "=== Target tools ==="
