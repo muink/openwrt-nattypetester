@@ -6,7 +6,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_UPSTREAM_NAME:=NatTypeTester
-PKG_UPSTREAM_VERSION:=10.0.10
+PKG_UPSTREAM_VERSION:=11.0.0
 PKG_UPSTREAM_GITHASH:=
 
 PKG_NAME:=nattypetester-console
@@ -20,7 +20,7 @@ ifeq ($(PKG_UPSTREAM_GITHASH),)
   PKG_SOURCE_URL:=https://codeload.github.com/HMBSbige/NatTypeTester/tar.gz/refs/tags
   PKG_SOURCE_URL_FILE:=$(PKG_VERSION)
   PKG_SOURCE:=$(PKG_SOURCE_SUBDIR).tar.gz
-  PKG_HASH:=428479cdc7500753282f73fd2be182cf48d71882dedcf0b090f41b2084842822
+  PKG_HASH:=b8097b5f9cae8312838ddc0f1e8d9cf26082081020a3478025b6260eed28fe75
 else
   PKG_SOURCE_PROTO:=git
   PKG_SOURCE_URL:=https://github.com/HMBSbige/NatTypeTester.git
@@ -43,7 +43,7 @@ else ifeq ($(HOST_ARCH),aarch64)
 else
   $(error Unsupported build host architecture: $(HOST_ARCH))
 endif
-DOTNET_IMAGE:=mcr.microsoft.com/dotnet/sdk:10.0
+DOTNET_IMAGE:=mcr.microsoft.com/dotnet/sdk:11.0
 ifeq ($(DUMP),)
   ifeq ($(ARCH),x86_64)
     DOTNET_RID:=linux-musl-x64
