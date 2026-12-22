@@ -20,18 +20,43 @@ echo "=== OpenWrt host runtime ==="
 
 HOST_TOOL=""
 
-while IFS= read -r -d '' tool; do
+for tool in "$STAGING_DIR_HOST"/bin/*; do
+	[ -f "$tool" ] && [ -x "$tool" ] || continue
 	if readelf -h "$tool" >/dev/null 2>&1; then
 		HOST_TOOL="$tool"
 		break
 	fi
-done < <(find "$STAGING_DIR_HOST/bin" \
-	-maxdepth 1 -type f -executable -print0)
+done
 
 test -n "$HOST_TOOL" || {
 	echo "Error: no ELF executable found in ${STAGING_DIR_HOST}/bin" >&2
 	exit 1
 }
+
+HOST_ELF_MACHINE="$(
+	readelf -h "$HOST_TOOL" \
+	| sed -n 's/^[[:space:]]*Machine:[[:space:]]*//p'
+)"
+
+case "$HOST_ELF_MACHINE" in
+	"Advanced Micro Devices X86-64") HOST_TOOL_ARCH=x86_64 ;;
+	AArch64) HOST_TOOL_ARCH=aarch64 ;;
+	*)
+		echo "Error: unsupported OpenWrt host tool ELF machine: ${HOST_ELF_MACHINE:-unknown}" >&2
+		exit 1
+		;;
+esac
+
+CONTAINER_ARCH="$(uname -m)"
+
+test "$CONTAINER_ARCH" = "$HOST_TOOL_ARCH" || {
+	echo "Error: container architecture ${CONTAINER_ARCH} does not match OpenWrt host tools ($HOST_ELF_MACHINE)." >&2
+	exit 1
+}
+
+echo "Host tool: $HOST_TOOL"
+echo "Host tool machine: $HOST_ELF_MACHINE"
+echo "Container architecture: $CONTAINER_ARCH"
 
 HOST_INTERPRETER="$(
 	readelf -l "$HOST_TOOL" \
@@ -45,7 +70,6 @@ if [ -n "$HOST_INTERPRETER" ]; then
 	}
 fi
 
-echo "Host tool: $HOST_TOOL"
 echo "Host interpreter: ${HOST_INTERPRETER:-static executable}"
 
 echo

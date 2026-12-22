@@ -19,7 +19,13 @@ The default upstream source is tag `10.0.10`. The router does not need the .NET 
 
 Only x86_64 and AArch64 are supported. ARMv7, ARMv5 and ARMv6 are not supported.
 
-The .NET SDK container runs as `linux/amd64` or `linux/arm64`. This is intentional: .NET SDK and NativeAOT compiler execute in the build container, while the OpenWrt SDK toolchain performs the target compilation and final link. Therefore, an x86_64 build host can cross-build both supported target architectures without running an ARM .NET SDK under QEMU.
+The .NET SDK container platform is selected from the first ELF executable found under `$(STAGING_DIR_HOST)/bin`, not from the target `ARCH` or the physical build host's `uname -m`. The container must match the OpenWrt SDK host tools because its compiler wrappers and host-side utilities execute inside that container.
+
+- An x86_64 OpenWrt SDK selects `linux/amd64`.
+- A native AArch64 OpenWrt SDK selects `linux/arm64`.
+- An x86_64 SDK used on an AArch64 machine still selects `linux/amd64`; QEMU/binfmt must be configured to run that SDK and its container. The `fantastic-packages/gh-action-sdk` workflow already sets up QEMU before building.
+
+The target RID remains independent and is derived from OpenWrt's `ARCH`.
 
 ## Build requirements
 
@@ -33,7 +39,7 @@ Build from an OpenWrt SDK matching the intended release and target/subtarget. Th
 The default container image is:
 
 ```text
-mcr.microsoft.com/dotnet/sdk:10.0.404
+mcr.microsoft.com/dotnet/sdk:10.0
 ```
 
 The container installs `binutils` and `util-linux` at build time. The latter provides `setpriv`, which runs `dotnet publish` with the invoking host user's UID/GID so files written to mounted build and NuGet-cache directories are not owned by root.
@@ -80,7 +86,7 @@ nattypetester-console/
 
 - **`Makefile`** defines the upstream source/version, supported target RID, package metadata, runtime dependencies and installation path.
 - **`dotnet-nativeaot.mk`** provides the reusable OpenWrt `Build/Compile` implementation. It launches the SDK container, passes the OpenWrt build environment into it, publishes the NativeAOT executable, verifies the ELF architecture and strips the output.
-- **`check-toolchain.sh`** validates the container's access to the OpenWrt host loader, target compiler/binutils, target sysroot runtime files and staged OpenSSL/zlib libraries. It also performs a small compile-and-link test against those target libraries before the longer NativeAOT build starts.
+- **`check-toolchain.sh`** verifies that the container architecture matches the OpenWrt SDK host tools and that their ELF interpreter is available. It then validates the target compiler/binutils, target sysroot runtime files and staged OpenSSL/zlib libraries, and performs a small compile-and-link test before the longer NativeAOT build starts.
 - **`cross-linker.sh`** adapts the NativeAOT linker invocation to OpenWrt GCC. It removes Clang-style `--target=...` arguments and forwards the remaining arguments unchanged to `TARGET_CC`.
 
 For a step-by-step explanation of the build pipeline—including each stage's inputs, processing and output artifacts—see [NativeAOT cross-build flow](docs/nativeaot-build-flow.md).

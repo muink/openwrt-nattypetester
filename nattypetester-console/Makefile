@@ -34,14 +34,24 @@ PKG_LICENSE:=MIT
 PKG_LICENSE_FILES:=LICENSE
 PKG_MINVER_VERSION:=$(PKG_UPSTREAM_VERSION)$(if $(PKG_UPSTREAM_GITHASH),+$(PKG_UPSTREAM_GITHASH))
 
-HOST_ARCH:=$(shell uname -m)
 # NativeAOT build configuration.
-ifeq ($(HOST_ARCH),x86_64)
-  DOTNET_CONTAINER_PLATFORM:=linux/amd64
-else ifeq ($(HOST_ARCH),aarch64)
-  DOTNET_CONTAINER_PLATFORM:=linux/arm64
-else
-  $(error Unsupported build host architecture: $(HOST_ARCH))
+# Match the container to the OpenWrt SDK host tools, not the physical host.
+ifeq ($(DUMP),)
+  DOTNET_HOST_ELF_MACHINE:=$(shell \
+    find -L "$(STAGING_DIR_HOST)/bin" -maxdepth 1 -type f -executable \
+      -exec readelf -h {} + 2>/dev/null \
+    | sed -n 's/^[[:space:]]*Machine:[[:space:]]*//p' \
+    | head -n 1 \
+  )
+  ifeq ($(DOTNET_HOST_ELF_MACHINE),)
+    $(error Unable to detect OpenWrt SDK host ELF architecture under $(STAGING_DIR_HOST)/bin)
+  else ifeq ($(DOTNET_HOST_ELF_MACHINE),Advanced Micro Devices X86-64)
+    DOTNET_CONTAINER_PLATFORM:=linux/amd64
+  else ifeq ($(DOTNET_HOST_ELF_MACHINE),AArch64)
+    DOTNET_CONTAINER_PLATFORM:=linux/arm64
+  else
+    $(error Unsupported OpenWrt SDK host ELF machine: $(DOTNET_HOST_ELF_MACHINE))
+  endif
 endif
 DOTNET_IMAGE:=mcr.microsoft.com/dotnet/sdk:11.0
 ifeq ($(DUMP),)

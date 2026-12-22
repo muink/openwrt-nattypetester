@@ -11,7 +11,14 @@ The package Makefile derives the .NET Runtime Identifier (RID) and expected ELF 
 | `x86_64` | `linux-musl-x64` | x86_64 GCC | `Advanced Micro Devices X86-64` |
 | `aarch64` | `linux-musl-arm64` | AArch64 GCC | `AArch64` |
 
-The .NET SDK container runs as `linux/amd64` for both targets. The SDK and NativeAOT compiler execute on the build host architecture; the OpenWrt target toolchain compiles and links the target-native code.
+The .NET container platform is selected separately from the target RID. The Makefile scans executable files under `$(STAGING_DIR_HOST)/bin`, reads the first ELF machine it finds, and selects the matching container platform:
+
+| OpenWrt SDK host-tool ELF machine | .NET container platform |
+|---|---|
+| `Advanced Micro Devices X86-64` | `linux/amd64` |
+| `AArch64` | `linux/arm64` |
+
+This deliberately uses the SDK host-tool architecture rather than `uname -m`: a prebuilt x86_64 SDK may be used on an AArch64 machine under QEMU, and its host tools still require an x86_64 container. The SDK and NativeAOT compiler execute in the container; the OpenWrt target toolchain compiles and links the target-native code.
 
 **Inputs**
 - OpenWrt SDK configuration and its `ARCH`.
@@ -24,7 +31,7 @@ The RID and the OpenWrt toolchain must describe the same target. A mismatch can 
 
 ## 2. Start the SDK container and mount the build environment
 
-`dotnet-nativeaot.mk` starts the .NET SDK container (Docker by default, or Podman when selected). The container platform is `linux/amd64`; it is not changed to the target architecture.
+`dotnet-nativeaot.mk` starts the .NET SDK container (Docker by default, or Podman when selected). The container platform is selected from the OpenWrt SDK host-tool ELF machine described in step 1. It must match the host-side tools under `$(STAGING_DIR_HOST)`, not the target RID or necessarily the physical machine running the build. When the SDK host tools are x86_64 on an AArch64 machine, Docker needs QEMU/binfmt support for `linux/amd64`.
 
 The following directories are mounted:
 
@@ -55,7 +62,7 @@ Before invoking NativeAOT, `check-toolchain.sh` checks that the mounted SDK is u
 It performs checks in roughly this order:
 
 1. Confirms that `TARGET_CROSS` is set.
-2. Checks the host-side loader/runtime needed by the OpenWrt compiler wrappers.
+2. Checks that the first detected OpenWrt host executable has the same architecture as the running container, then checks that its ELF interpreter is available.
 3. Checks the target GCC, `gcc-ar` and `strip` tools.
 4. Prints compiler information such as GCC version, target triple and reported sysroot.
 5. Checks essential target sysroot files, including startup objects and C runtime / libgcc files.
