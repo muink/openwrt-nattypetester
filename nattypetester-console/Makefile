@@ -34,6 +34,7 @@ PKG_LICENSE:=MIT
 PKG_LICENSE_FILES:=LICENSE
 PKG_MINVER_VERSION:=$(PKG_UPSTREAM_VERSION)$(if $(PKG_UPSTREAM_GITHASH),+$(PKG_UPSTREAM_GITHASH))
 
+HOST_ARCH:=$(shell uname -m)
 # NativeAOT build configuration.
 ifeq ($(HOST_ARCH),x86_64)
   DOTNET_CONTAINER_PLATFORM:=linux/amd64
@@ -43,12 +44,14 @@ else
   $(error Unsupported build host architecture: $(HOST_ARCH))
 endif
 DOTNET_IMAGE:=mcr.microsoft.com/dotnet/sdk:10.0
-ifeq ($(ARCH),x86_64)
-  DOTNET_RID:=linux-musl-x64
-else ifeq ($(ARCH),aarch64)
-  DOTNET_RID:=linux-musl-arm64
-else
-  $(error Unsupported target host architecture: $(HOST_ARCH))
+ifeq ($(DUMP),)
+  ifeq ($(ARCH),x86_64)
+    DOTNET_RID:=linux-musl-x64
+  else ifeq ($(ARCH),aarch64)
+    DOTNET_RID:=linux-musl-arm64
+  else
+    $(error Unsupported target architecture: $(ARCH))
+  endif
 endif
 DOTNET_PROJECT:=src/NatTypeTester.Console/NatTypeTester.Console.csproj
 DOTNET_OUTPUT_NAME:=NatTypeTester.Console
