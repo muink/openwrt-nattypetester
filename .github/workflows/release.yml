@@ -187,10 +187,215 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  build_arm64:
+    name: OpenWrt ${{ matrix.version }} / ${{ matrix.target_name }} (native AArch64)
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 180
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '25.12.7'
+            board: rockchip
+            subtarget: armv8
+            target_name: rockchip-armv8
+            sdk_ref: '1ee7d38567be23ea4742cf121ab04d691400360f'
+            sdk_name: rebuild-sdk-25.12.7-rockchip-armv8_gcc-14.3.0_musl.Linux-aarch64.tar.zst
+          - version: '25.12.7'
+            board: x86
+            subtarget: '64'
+            target_name: x86-64
+            sdk_ref: '89c2d92c2a7772d13492c3846af349bde6720ebd'
+            sdk_name: rebuild-sdk-25.12.7-x86-64_gcc-14.3.0_musl.Linux-aarch64.tar.zst
+          - version: '24.10.8'
+            board: rockchip
+            subtarget: armv8
+            target_name: rockchip-armv8
+            sdk_ref: '65d5ce76408792f58f5aedf6ee9b1e92b3cae2b3'
+            sdk_name: rebuild-sdk-24.10.8-rockchip-armv8_gcc-13.3.0_musl.Linux-aarch64.tar.zst
+          - version: '24.10.8'
+            board: x86
+            subtarget: '64'
+            target_name: x86-64
+            sdk_ref: 'd6e882454d8c543f854bf8f8d698717416768d45'
+            sdk_name: rebuild-sdk-24.10.8-x86-64_gcc-13.3.0_musl.Linux-aarch64.tar.zst
+
+    steps:
+      - name: Determine source branch
+        shell: bash
+        env:
+          OP_BRANCH: ${{ startsWith(matrix.version, '24.10') && '24.10' || '25.12' }}
+        run: |
+          rcode=$(curl -sL -w '%{http_code}' -o /dev/null "https://github.com/$GITHUB_REPOSITORY/tree/$OP_BRANCH")
+          if [ "$rcode" != "404" ]; then
+            BUILDBRANCH="$OP_BRANCH"
+          else
+            BUILDBRANCH="$GITHUB_REF_NAME"
+          fi
+          echo "BUILDBRANCH=$BUILDBRANCH" >> "$GITHUB_ENV"
+
+      - name: Checkout source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BUILDBRANCH }}
+          lfs: false
+          submodules: false
+
+      - name: Initialize native build environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt -y install build-essential bzip2 ccache curl file gawk g++ gcc \
+          genisoimage git git-core glibc-source gnupg gosu libdw-dev libelf-dev \
+          libncurses-dev locales make pv pwgen python3 python3-venv python3-pip \
+          python3-pyelftools python3-cryptography qemu-utils rsync signify-openbsd \
+          subversion swig unzip wget zstd \
+          jq axel clang libelf-dev zlib1g-dev
+
+          test "$(uname -m)" = aarch64
+          docker info
+
+      - name: Download and verify native AArch64 SDK
+        shell: bash
+        env:
+          SDK_REF: ${{ matrix.sdk_ref }}
+          SDK_NAME: ${{ matrix.sdk_name }}
+          BOARD: ${{ matrix.board }}
+          SUBTARGET: ${{ matrix.subtarget }}
+        run: |
+          set -euo pipefail
+
+          sdk_base="https://raw.githubusercontent.com/fantastic-packages/rebuild-arm64/$SDK_REF/targets/$BOARD/$SUBTARGET"
+          sdk_api="https://api.github.com/repos/fantastic-packages/rebuild-arm64/contents/targets/$BOARD/$SUBTARGET?ref=$SDK_REF"
+          sdk_root="$RUNNER_TEMP/openwrt-sdk"
+          archive="$RUNNER_TEMP/$SDK_NAME"
+          mkdir -p "$sdk_root"
+          : > "$archive"
+
+          mapfile -t parts < <(
+            curl --fail --location --retry 3 --retry-all-errors "$sdk_api" |
+              jq -r --arg prefix "$SDK_NAME." \
+                '.[] | select(.type == "file" and (.name | startswith($prefix))) | .name' |
+              sort
+          )
+
+          if (( ${#parts[@]} == 0 )); then
+            echo "::error::No SDK archive parts found for $SDK_NAME"
+            exit 1
+          fi
+
+          for part in "${parts[@]}"; do
+            echo "Downloading $part"
+            curl --fail --location --retry 3 --retry-all-errors \
+              "$sdk_base/$part" \
+              --output "$RUNNER_TEMP/$part"
+            cat "$RUNNER_TEMP/$part" >> "$archive"
+          done
+
+          curl --fail --location --retry 3 \
+            "$sdk_base/sha256sums" \
+            --output "$RUNNER_TEMP/sha256sums"
+
+          grep -F " *$SDK_NAME" "$RUNNER_TEMP/sha256sums" \
+            > "$RUNNER_TEMP/sdk.sha256"
+          test "$(wc -l < "$RUNNER_TEMP/sdk.sha256")" -eq 1
+          (cd "$RUNNER_TEMP" && sha256sum --check sdk.sha256)
+
+          tar --zstd -xf "$archive" -C "$sdk_root"
+
+          sdk_toplevel="$(find "$sdk_root" -type f -path '*/include/toplevel.mk' -print -quit)"
+          test -n "$sdk_toplevel"
+          SDK_DIR="${sdk_toplevel%/include/toplevel.mk}"
+          echo "SDK_DIR=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "Extracted SDK: $SDK_DIR"
+
+      - name: Initialize OpenWrt feeds
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$SDK_DIR"
+
+          make defconfig
+
+          sed \
+            -e 's,https://git.openwrt.org/feed/,https://github.com/openwrt/,' \
+            -e 's,https://git.openwrt.org/openwrt/,https://github.com/openwrt/,' \
+            -e 's,https://git.openwrt.org/project/,https://github.com/openwrt/,' \
+            feeds.conf.default > feeds.conf
+
+          echo "src-link nattypetester $GITHUB_WORKSPACE/" >> feeds.conf
+
+          ./scripts/feeds update -a
+          make defconfig
+          ./scripts/feeds install -p nattypetester -f nattypetester-console
+          make defconfig
+
+      - name: Build NatTypeTester package
+        shell: bash
+        env:
+          OP_VERSION: ${{ matrix.version }}
+          TARGET_NAME: ${{ matrix.target_name }}
+        run: |
+          set -euo pipefail
+          cd "$SDK_DIR"
+
+          ARCH_PACKAGES="$(make val.ARCH_PACKAGES)"
+          STAGING_DIR_HOST="$(make val.STAGING_DIR_HOST)"
+          export PATH="$STAGING_DIR_HOST/bin:$PATH"
+
+          echo "Runner architecture: $(uname -m)"
+          echo "OpenWrt package architecture: $ARCH_PACKAGES"
+          echo "OpenWrt host tools: $STAGING_DIR_HOST"
+
+          make package/nattypetester-console/download V=s
+          make package/nattypetester-console/check V=s
+          make BUILD_LOG=1 V=s -j"$(nproc)" package/nattypetester-console/compile
+
+          if [[ "$OP_VERSION" == 24.10* ]]; then
+            package_ext=ipk
+          else
+            package_ext=apk
+          fi
+
+          pkg_dir="bin/packages/$ARCH_PACKAGES"
+          mapfile -d '' packages < <(
+            find "$pkg_dir" -type f -name "nattypetester-console*.$package_ext" -print0
+          )
+
+          if (( ${#packages[@]} != 1 )); then
+            echo "::error::Expected exactly one .$package_ext package, found ${#packages[@]}"
+            find "$pkg_dir" -type f || true
+            exit 1
+          fi
+
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          filename="$(basename "${packages[0]}")"
+          output="$GITHUB_WORKSPACE/dist/${filename%.$package_ext}-$OP_VERSION-$TARGET_NAME-$ARCH_PACKAGES.$package_ext"
+          cp -v "${packages[0]}" "$output"
+          ls -lh "$GITHUB_WORKSPACE/dist/"
+
+      - name: Upload native ARM64 build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nattypetester-${{ matrix.version }}-${{ matrix.target_name }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload native ARM64 build logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Error-logs-${{ matrix.version }}-${{ matrix.target_name }}
+          path: ${{ env.SDK_DIR }}/logs
+          if-no-files-found: ignore
+
   release:
     name: Publish GitHub Release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-    needs: build
+    needs: [build, build_arm64]
     runs-on: ubuntu-latest
 
     permissions:
